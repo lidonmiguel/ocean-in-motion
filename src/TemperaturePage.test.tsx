@@ -105,8 +105,13 @@ describe('reviewed temperature forecasts', () => {
   it('adds published context on marine life without predicting species', () => {
     const html = renderToStaticMarkup(<TemperaturePage />);
     expect(html).toContain('What this could mean for marine life');
-    expect(html).toContain('The tropics tend to lose species, while mid and high latitudes');
-    expect(html).toContain('Biodiversity is redistributed more than it disappears');
+    expect(html).toContain('species ranges tend to shift toward cooler');
+    expect(html).toContain('coastlines can block these shifts');
+    expect(html).toContain('range expansions are projected to outnumber');
+    expect(html).toContain('such as the Indo-Pacific, especially under a high-emissions');
+    expect(html).toContain('Biodiversity is redistributed more than it');
+    expect(html).toContain('invasions make communities more alike');
+    expect(html).not.toMatch(/tropics tend to lose|latitudes\s+tend to gain/);
     expect(html).toContain('This site measures sea-surface temperature only.');
     expect(html).toContain('the start or end of a route does not mark a loss or gain of species');
     expect(html).toContain('href="https://doi.org/10.1038/nature12976"');

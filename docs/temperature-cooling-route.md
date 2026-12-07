@@ -34,10 +34,13 @@ The details panel summarises the route:
 
 Below the summary, "What this could mean for marine life" gives published
 context: [Burrows et al. 2014](https://doi.org/10.1038/nature12976) and
-[García Molinos et al. 2016](https://doi.org/10.1038/nclimate2769). The tropics
-tend to lose species and mid and high latitudes to gain them; biodiversity is
-redistributed more than lost, while communities become more alike. The site
-measures temperature only. It predicts no species, and the start or end of a
+[García Molinos et al. 2016](https://doi.org/10.1038/nclimate2769). As waters
+warm, species ranges tend to shift toward cooler water, and coastlines can block
+these shifts. Range expansions are projected to outnumber contractions, so local
+richness rises in many places, while high local extinction rates are projected
+in some regions, such as the Indo-Pacific, especially under RCP8.5. Biodiversity
+is redistributed more than lost, but invasions make communities more alike. The
+site measures temperature only. It predicts no species, and the start or end of a
 route is not presented as a loss or gain of species.
 
 The default sea is the Gulf of California. Its 2025 route runs through the North

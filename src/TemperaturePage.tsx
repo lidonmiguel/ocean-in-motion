@@ -390,12 +390,18 @@ export function TemperaturePage({
                   What this could mean for marine life
                 </h4>
                 <p>
-                  Studies that follow warming through climate velocity find
-                  that many marine species shift toward cooler water. The
-                  tropics tend to lose species, while mid and high latitudes
-                  tend to gain new ones. Biodiversity is redistributed more than
-                  it disappears, but communities become more alike from place
-                  to place.
+                  As waters warm, species ranges tend to shift toward cooler
+                  water; coastlines can block these shifts (Burrows et al.
+                  2014). Overall, range expansions are projected to outnumber
+                  contractions, so local richness rises in many places (García
+                  Molinos et al. 2016).
+                </p>
+                <p>
+                  High local extinction rates are projected in some regions,
+                  such as the Indo-Pacific, especially under a high-emissions
+                  scenario (RCP8.5). Biodiversity is redistributed more than it
+                  disappears, but invasions make communities more alike from
+                  place to place.
                 </p>
                 <p className="route-context-limit">
                   This site measures sea-surface temperature only. It does not
