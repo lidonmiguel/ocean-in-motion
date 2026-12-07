@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MapGeometry } from './data/mapAssets';
+import { buildPolygonMesh, emptyPolygonMesh } from './data/polygonMesh';
 import type { SstGrid } from './data/climateVelocity';
 import { SeaTemperatureMap } from './SeaTemperatureMap';
 import { readFileSync } from 'node:fs';
@@ -29,6 +30,7 @@ vi.mock('./data/mapAssets', () => ({
   loadSstGrid: gridLoader
 }));
 vi.mock('maplibre-gl', () => ({
+  setWorkerUrl: vi.fn(),
   Map: class {
     constructor({ container }: { container: HTMLElement }) {
       container.classList.add('maplibregl-map');
@@ -38,33 +40,36 @@ vi.mock('maplibre-gl', () => ({
 }));
 vi.mock('@deck.gl/layers', () => ({
   GeoJsonLayer: class {},
+  SolidPolygonLayer: class {},
   PathLayer: class {},
   TextLayer: class {}
 }));
 vi.mock('@deck.gl/maplibre', () => ({ MapLibreOverlay: class {} }));
 
-const geometry: MapGeometry = {
-  seaAreas: {
-    type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        properties: { id: 'black', name: 'Black Sea' },
-        geometry: {
-          type: 'Polygon',
-          coordinates: [
-            [
-              [30, 40],
-              [35, 40],
-              [35, 45],
-              [30, 40]
-            ]
+const seaAreas: MapGeometry['seaAreas'] = {
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      properties: { id: 'black', name: 'Black Sea' },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [30, 40],
+            [35, 40],
+            [35, 45],
+            [30, 40]
           ]
-        }
+        ]
       }
-    ]
-  },
-  land: { type: 'FeatureCollection', features: [] }
+    }
+  ]
+};
+const geometry: MapGeometry = {
+  seaAreas,
+  seaMesh: buildPolygonMesh(seaAreas),
+  land: emptyPolygonMesh
 };
 const route = [
   { id: 'black', name: 'Black Sea', celsius: 16.55 },

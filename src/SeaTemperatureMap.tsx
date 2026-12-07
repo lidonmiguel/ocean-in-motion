@@ -1,8 +1,11 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+// MapLibre resolves its worker next to its own module, which bundling moves:
+// emit the worker (with its shared chunk) and point MapLibre at it.
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
-import { GeoJsonLayer } from '@deck.gl/layers';
+import { GeoJsonLayer, PathLayer, SolidPolygonLayer } from '@deck.gl/layers';
 import {
   loadMapGeometry,
   loadSstGrid,
@@ -15,6 +18,7 @@ import {
   velocityWindow,
   type SstGrid
 } from './data/climateVelocity';
+import { emptyPolygonMesh, meshRings, type PolygonMesh } from './data/polygonMesh';
 import { FlowCanvas, StaticFlow, ThermalZones } from './FlowLayer';
 import { useReducedMotion } from './flowStyle';
 import {
@@ -105,24 +109,37 @@ function shortestLeg(legs: Position[][]): number {
 const zoomForLength = (length: number, pixels: number) =>
   length > 0 ? Math.log2(pixels / (length * 512)) : MAX_ROUTE_ZOOM;
 
+const TRANSPARENT: [number, number, number, number] = [0, 0, 0, 0];
+
+/** A triangulated mesh in the binary form deck.gl draws without work. */
+function meshData(mesh: PolygonMesh) {
+  return {
+    length: mesh.polygonStarts.length - 1,
+    startIndices: mesh.polygonStarts,
+    attributes: {
+      getPolygon: { value: mesh.positions, size: 2 },
+      indices: mesh.indices
+    }
+  };
+}
+
+function ringPath(ring: number[][]): string {
+  return (
+    ring
+      .map(([lon, lat], index) => {
+        const [x, y] = svgPosition(lon, lat);
+        return `${index ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join('') + 'Z'
+  );
+}
+
 function geometryPath(geometry: SeaFeature['geometry']): string {
   const polygons =
     geometry.type === 'Polygon'
       ? [geometry.coordinates as number[][][]]
       : (geometry.coordinates as number[][][][]);
-  return polygons
-    .flatMap((polygon) =>
-      polygon.map(
-        (ring) =>
-          ring
-            .map(([lon, lat], index) => {
-              const [x, y] = svgPosition(lon, lat);
-              return `${index ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
-            })
-            .join('') + 'Z'
-      )
-    )
-    .join('');
+  return polygons.flatMap((polygon) => polygon.map(ringPath)).join('');
 }
 
 function boundsForArea(area: SeaFeature): maplibregl.LngLatBoundsLike {
@@ -150,6 +167,7 @@ function boundsForArea(area: SeaFeature): maplibregl.LngLatBoundsLike {
     [Math.max(...points.map((point) => point[0])), north]
   ];
 }
+
 
 export function SeaTemperatureMap({
   year,
@@ -186,7 +204,8 @@ export function SeaTemperatureMap({
   const reducedMotion = useReducedMotion();
   const [retry, setRetry] = useState(0);
   const seaAreas = geometry?.seaAreas ?? emptyAreas;
-  const land = geometry?.land ?? emptyAreas;
+  const seaMesh = geometry?.seaMesh ?? emptyPolygonMesh;
+  const land = geometry?.land ?? emptyPolygonMesh;
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const overlay = useRef<MapLibreOverlay | null>(null);
@@ -236,7 +255,7 @@ export function SeaTemperatureMap({
   const coast = useMemo(
     () =>
       fallback
-        ? land.features.map((item) => geometryPath(item.geometry)).join('')
+        ? meshRings(land).map(ringPath).join('')
         : '',
     [fallback, land]
   );
@@ -298,6 +317,7 @@ export function SeaTemperatureMap({
     if (!container.current || fallback || !geometry) return;
     let instance: maplibregl.Map;
     try {
+      maplibregl.setWorkerUrl(maplibreWorkerUrl);
       instance = new maplibregl.Map({
         container: container.current,
         style: {
@@ -398,8 +418,10 @@ export function SeaTemperatureMap({
     );
     if (!area) return;
     fitted.current = { area: selectedAreaId, withRoute, legs };
+    // The first view appears in place; later moves glide so the change is clear.
+    const duration = last ? 550 : 0;
     if (!withRoute) {
-      instance.fitBounds(boundsForArea(area), { padding: 55, maxZoom: 3.8, duration: 550 });
+      instance.fitBounds(boundsForArea(area), { padding: 55, maxZoom: 3.8, duration });
       return;
     }
     const camera = instance.cameraForBounds(boundsForRoute(legs), {
@@ -412,53 +434,75 @@ export function SeaTemperatureMap({
       MAX_ROUTE_ZOOM,
       Math.max(camera.zoom ?? 0, zoomForLength(shortestLeg(legs), MIN_LEG_PX))
     );
-    instance.easeTo({ ...camera, zoom, duration: 550 });
+    instance.easeTo({ ...camera, zoom, duration });
   }, [ready, selectedAreaId, seaAreas, showRoute, legs, network, routeError]);
 
   useEffect(() => {
     if (!ready && !fallback) return;
-    const seaLayer = new GeoJsonLayer<SeaFeature['properties']>({
+    // Seas and land arrive triangulated, so deck.gl only uploads them.
+    const seaOf = (polygon: number) =>
+      seaAreas.features[seaMesh.polygonFeatures[polygon]];
+    const hoverSea = (polygon: number) => {
+      const sea = polygon >= 0 ? seaOf(polygon) : undefined;
+      return sea && records.has(sea.properties.id) ? sea : undefined;
+    };
+    const seaLayer = new SolidPolygonLayer({
       id: 'sea-temperature',
-      data: seaAreas.features.filter((item) => records.has(item.properties.id)),
+      data: meshData(seaMesh),
+      _normalize: false,
       filled: true,
-      stroked: true,
+      extruded: false,
       pickable: true,
-      getFillColor: (item) =>
-        flow === 'full'
-          ? dimmedColor(records.get(item.properties.id)!.celsius)
-          : temperatureColor(records.get(item.properties.id)!.celsius),
-      getLineColor: (item) =>
-        isEstimated(records.get(item.properties.id)!)
-          ? COLORS.estimated
-          : COLORS.seam,
-      getLineWidth: (item) =>
-        isEstimated(records.get(item.properties.id)!) ? 1.5 : 0.6,
-      lineWidthUnits: 'pixels',
-      updateTriggers: {
-        getFillColor: [records, flow],
-        getLineColor: [records],
-        getLineWidth: [records]
+      getFillColor: (_: unknown, { index }: { index: number }) => {
+        const record = records.get(seaOf(index).properties.id);
+        if (!record) return TRANSPARENT;
+        return flow === 'full'
+          ? dimmedColor(record.celsius)
+          : temperatureColor(record.celsius);
       },
-      onHover: (info) =>
+      updateTriggers: { getFillColor: [records, flow] },
+      onHover: (info) => {
+        const sea = hoverSea(info.index);
         setHover(
-          info.object
-            ? {
-                x: info.x,
-                y: info.y,
-                id: info.object.properties.id,
-                name: info.object.properties.name
-              }
+          sea
+            ? { x: info.x, y: info.y, id: sea.properties.id, name: sea.properties.name }
             : null
-        ),
+        );
+      },
       onClick: (info) => {
-        if (info.object) onSelectArea(info.object.properties.id);
+        const sea = hoverSea(info.index);
+        if (sea) onSelectArea(sea.properties.id);
       }
     });
-    const landLayer = new GeoJsonLayer({
+    const seamStyle = (ring: number) =>
+      records.get(seaAreas.features[seaMesh.ringFeatures[ring]].properties.id);
+    const seamLayer = new PathLayer({
+      id: 'sea-seams',
+      data: {
+        length: seaMesh.ringStarts.length - 1,
+        startIndices: seaMesh.ringStarts,
+        attributes: { getPath: { value: seaMesh.positions, size: 2 } }
+      },
+      _pathType: 'open',
+      pickable: false,
+      getColor: (_: unknown, { index }: { index: number }) => {
+        const record = seamStyle(index);
+        if (!record) return TRANSPARENT;
+        return isEstimated(record) ? COLORS.estimated : COLORS.seam;
+      },
+      getWidth: (_: unknown, { index }: { index: number }) => {
+        const record = seamStyle(index);
+        return record && isEstimated(record) ? 1.5 : 0.6;
+      },
+      widthUnits: 'pixels',
+      updateTriggers: { getColor: [records], getWidth: [records] }
+    });
+    const landLayer = new SolidPolygonLayer({
       id: 'land-cover',
-      data: land,
+      data: meshData(land),
+      _normalize: false,
       filled: true,
-      stroked: false,
+      extruded: false,
       getFillColor: COLORS.land,
       parameters: { depthTest: false },
       pickable: true,
@@ -486,9 +530,9 @@ export function SeaTemperatureMap({
     );
     if (ready)
       overlay.current?.setProps({
-        layers: [seaLayer, landLayer, ...selectionLayers]
+        layers: [seaLayer, seamLayer, landLayer, ...selectionLayers]
       });
-  }, [ready, fallback, records, selectedAreaId, onSelectArea, seaAreas, land, flow]);
+  }, [ready, fallback, records, selectedAreaId, onSelectArea, seaAreas, seaMesh, land, flow]);
 
   const projectLive = (point: Position): [number, number] => {
     const { x, y } = liveMap!.project(point);

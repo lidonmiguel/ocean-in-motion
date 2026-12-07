@@ -1094,6 +1094,10 @@ a:hover {
     inset: auto;
     height: 420px;
   }
+  /* Hold the map's height while it loads, so nothing below it jumps */
+  .map-stage > .deferred-section {
+    min-height: 420px;
+  }
   .temperature-legend {
     position: static;
     width: auto;
