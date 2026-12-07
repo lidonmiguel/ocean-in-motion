@@ -27,7 +27,6 @@ measured ocean currents.
 
 ### Temperature map
 
-<img width="1901" height="939" alt="2025 sea-surface temperature map centered on Europe and the North Atlantic, with the western Mediterranean selected" src="https://github.com/user-attachments/assets/7daf8fdf-c8e0-4cf5-925b-2c8c43aae03f" />
 
 ### Regional comparison
 
