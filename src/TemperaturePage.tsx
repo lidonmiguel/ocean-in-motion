@@ -229,8 +229,10 @@ export function TemperaturePage({
             </button>
           </div>
           <div className="map-stage">
+            {/* On phones the map sits below the controls: load it as it nears the screen. */}
             <DeferredContent
               component={DeferredMap}
+              whenVisible
               label="Loading interactive map…"
               componentProps={{
                 year,

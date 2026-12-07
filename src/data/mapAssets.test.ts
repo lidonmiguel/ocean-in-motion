@@ -38,7 +38,11 @@ describe('independent map assets', () => {
     expect(
       first.seaAreas.features.map((feature) => feature.properties)
     ).toEqual(seaRegions);
-    expect(first.land.features.length).toBeGreaterThan(0);
+    expect(first.land.polygonStarts.length).toBeGreaterThan(1);
+    expect(first.land.indices.length).toBeGreaterThan(0);
+    expect(first.seaMesh.polygonFeatures.at(-1)).toBe(
+      first.seaAreas.features.length - 1
+    );
   });
 
   it('loads and expands routes only on request, and caches the result', async () => {
