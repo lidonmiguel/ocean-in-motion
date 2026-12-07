@@ -102,6 +102,17 @@ describe('reviewed temperature forecasts', () => {
     expect(okhotsk).toContain('<dt>Ends in</dt><dd>Sea of Okhotsk</dd>');
   });
 
+  it('adds published context on marine life without predicting species', () => {
+    const html = renderToStaticMarkup(<TemperaturePage />);
+    expect(html).toContain('What this could mean for marine life');
+    expect(html).toContain('The tropics tend to lose species, while mid and high latitudes');
+    expect(html).toContain('Biodiversity is redistributed more than it disappears');
+    expect(html).toContain('This site measures sea-surface temperature only.');
+    expect(html).toContain('the start or end of a route does not mark a loss or gain of species');
+    expect(html).toContain('href="https://doi.org/10.1038/nature12976"');
+    expect(html).toContain('href="https://doi.org/10.1038/nclimate2769"');
+  });
+
   it('exports one table with origins and uncertainty kinds distinguished per row', () => {
     const lines = buildTemperatureCsv().split('\n');
     expect(lines).toHaveLength(1 + 102*49);

@@ -833,6 +833,30 @@ a:hover {
 .route-stats div:last-child dd {
   font-size: var(--fs-s);
 }
+/* Published context for the route, kept apart from the route's own figures */
+.route-context {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-radius: 6px;
+  background: var(--raised);
+}
+.route-context h4 {
+  margin: 0 0 8px;
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+.route-context p {
+  margin: 0;
+  line-height: 1.55;
+}
+.route-context p + p {
+  margin-top: 10px;
+}
+.route-context-limit,
+.route-context-sources {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
 .route-steps {
   margin: 12px 0 0;
   padding: 0;

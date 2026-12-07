@@ -32,6 +32,14 @@ The details panel summarises the route:
 - **No cooler neighbor:** "Already the coolest sea among its neighbors."
 - **No neighbors on the map** (Caspian Sea, Sea of Marmara): no route.
 
+Below the summary, "What this could mean for marine life" gives published
+context: [Burrows et al. 2014](https://doi.org/10.1038/nature12976) and
+[García Molinos et al. 2016](https://doi.org/10.1038/nclimate2769). The tropics
+tend to lose species and mid and high latitudes to gain them; biodiversity is
+redistributed more than lost, while communities become more alike. The site
+measures temperature only. It predicts no species, and the start or end of a
+route is not presented as a loss or gain of species.
+
 The default sea is the Gulf of California. Its 2025 route runs through the North
 Pacific, Bering and Chukchi seas to the Arctic Ocean. In some earlier years,
 such as 2001 and 2020, it ends in the Sea of Okhotsk instead, so the slider

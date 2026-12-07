@@ -382,6 +382,45 @@ export function TemperaturePage({
                   ))}
                 </ol>
               )}
+              <aside
+                className="route-context"
+                aria-labelledby="route-context-title"
+              >
+                <h4 id="route-context-title">
+                  What this could mean for marine life
+                </h4>
+                <p>
+                  Studies that follow warming through climate velocity find
+                  that many marine species shift toward cooler water. The
+                  tropics tend to lose species, while mid and high latitudes
+                  tend to gain new ones. Biodiversity is redistributed more than
+                  it disappears, but communities become more alike from place
+                  to place.
+                </p>
+                <p className="route-context-limit">
+                  This site measures sea-surface temperature only. It does not
+                  predict where any species will go, and the start or end of a
+                  route does not mark a loss or gain of species.
+                </p>
+                <p className="route-context-sources">
+                  Sources:{' '}
+                  <a
+                    href="https://doi.org/10.1038/nature12976"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Burrows et al. 2014, Nature
+                  </a>
+                  ;{' '}
+                  <a
+                    href="https://doi.org/10.1038/nclimate2769"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    García Molinos et al. 2016, Nature Climate Change
+                  </a>
+                </p>
+              </aside>
             </section>
           )}
           <details className="temperature-history">
