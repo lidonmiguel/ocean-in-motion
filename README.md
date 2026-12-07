@@ -1,11 +1,12 @@
 # Ocean in Motion
 
+**[Open the live site: lidonmiguel.github.io/ocean-in-motion](https://lidonmiguel.github.io/ocean-in-motion/)**
+
 Explore how sea-surface temperatures vary across **102 seas and oceans**, compare
 their historical changes, and inspect experimental forecasts through **2030**.
 An interactive map connects a reproducible Data Science experiment to one
 continuous **1982–2030** timeline, with an English interface.
 
-[**Live demo →**](https://lidonmiguel.github.io/ocean-in-motion/) ·
 [Executed notebook](notebooks/temperature_forecasting.ipynb) ·
 [Experiment report](reports/temperature/REPORT.md)
 
@@ -31,8 +32,20 @@ It is illustrative, not ocean currents, and it predicts no species.
 
 ### Temperature map
 
+![Temperature map for 2025 with the Gulf of California selected and its route toward cooler water through the North Pacific and Bering Sea to the Arctic Ocean](docs/images/map.webp)
+
+With **Show flow only** and the optional areas losing (hatched) and receiving
+(dotted) thermal conditions:
+
+![The climate-velocity flow over a dimmed map, with hatched and dotted areas](docs/images/flow-zones.webp)
+
+On a phone, the map follows the controls and the legend sits below it:
+
+<img src="docs/images/mobile.webp" width="320" alt="The map and its route on a phone, with the legend under the map">
 
 ### Regional comparison
+
+![Comparison of the Gulf of California, North Atlantic Ocean and Caspian Sea, 1982–2030, with forecasts dashed from 2026](docs/images/comparison.webp)
 
 ## The Data Science result
 
