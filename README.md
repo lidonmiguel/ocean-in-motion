@@ -20,10 +20,14 @@ continuous **1982–2030** timeline, with an English interface.
 - **Export:** download the complete timeline or a chosen comparison as CSV,
   retaining historical sources, donor regions and forecast traceability.
 
-**Where marine life would move** draws a route from the selected sea, each step
-to its coolest neighboring sea in the selected year, until no neighbor is
-cooler. It is on by default and can be switched off. It is illustrative, not
-measured ocean currents.
+**Where marine life would move** shows the direction marine life would need to
+move to stay at the same temperature. Faint particles follow the climate
+velocity of the NOAA 2° grid: the 25-year warming trend divided by the spatial
+temperature gradient. Over them, a route goes from the selected sea to its
+coolest neighboring sea, step by step, until no neighbor is cooler. The flow can
+be shown alone, and an optional layer marks areas losing and receiving thermal
+conditions (Burrows et al. 2014). It is on by default and can be switched off.
+It is illustrative, not ocean currents, and it predicts no species.
 
 ### Temperature map
 
@@ -87,7 +91,8 @@ nominal interval coverage is not guaranteed.
 
 [Sources, preparation and geographic limitations](docs/temperature-data.md) ·
 [Comparison definitions](docs/temperature-comparison.md) ·
-[Route rules](docs/temperature-cooling-route.md)
+[Route rules](docs/temperature-cooling-route.md) ·
+[Climate-velocity flow](docs/climate-velocity-flow.md)
 
 ## Run and reproduce
 

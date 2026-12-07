@@ -7,6 +7,7 @@ import {
   coolestNeighborRoute,
   summariseRoute
 } from './data/coolingRoute';
+import { velocityWindow } from './data/climateVelocity';
 import {
   comparisonPeriods,
   comparisonSummary
@@ -66,6 +67,15 @@ export function TemperaturePage({
   const forecastMode = year > lastYear;
   const [worldViewKey, setWorldViewKey] = useState(0);
   const [showRoute, setShowRoute] = useState(true);
+  const [flowOnly, setFlowOnly] = useState(false);
+  const [showZones, setShowZones] = useState(false);
+  const flow = !showRoute ? 'off' : flowOnly ? 'full' : 'dim';
+  const flowWindow = velocityWindow(year, availableYears[0], lastYear);
+  const flowNote = !flowWindow
+    ? `The flow needs 20 years of NOAA data, so it starts in ${availableYears[0] + 19}.`
+    : flowWindow.held
+      ? `Flow from the ${flowWindow.start}–${flowWindow.end} warming trend; forecast years have no grid to extend it.`
+      : `Flow from the ${flowWindow.start}–${flowWindow.end} warming trend.`;
   const values =
     timelineByYear.get(year) ?? new Map<string, TemperatureRecord>();
   const areas = seaRegions
@@ -161,9 +171,42 @@ export function TemperaturePage({
               <label htmlFor="route-toggle">Where marine life would move</label>
             </div>
             <p id="route-explainer" className="route-explainer">
-              Each step of the route goes to the coolest neighboring sea.
-              Illustrative, not ocean currents.
+              Direction marine life would need to move to stay at the same
+              temperature. Each step of the route goes to the coolest
+              neighboring sea. Illustrative, not ocean currents.
             </p>
+            {showRoute && (
+              <div className="route-options">
+                <div className="route-toggle route-option">
+                  <input
+                    id="flow-only"
+                    type="checkbox"
+                    checked={flowOnly}
+                    onChange={(event) => setFlowOnly(event.target.checked)}
+                  />
+                  <label htmlFor="flow-only">Show flow only</label>
+                </div>
+                <div className="route-toggle route-option">
+                  <input
+                    id="zones-toggle"
+                    type="checkbox"
+                    checked={showZones}
+                    onChange={(event) => setShowZones(event.target.checked)}
+                    aria-describedby="zones-explainer"
+                  />
+                  <label htmlFor="zones-toggle">
+                    Areas losing / receiving thermal conditions
+                  </label>
+                </div>
+                <p id="zones-explainer" className="route-explainer">
+                  Losing: the temperatures found here move away and none arrive
+                  from elsewhere. Receiving: temperatures from elsewhere arrive
+                  and build up, often against a coast. About temperature, not
+                  species.
+                </p>
+                <p className="route-explainer flow-note">{flowNote}</p>
+              </div>
+            )}
           </div>
           <p className="sidebar-note">
             One series, two periods: NOAA-derived or estimated history through{' '}
@@ -197,13 +240,18 @@ export function TemperaturePage({
                 values,
                 forecastMode,
                 route: routeStops,
-                showRoute
+                showRoute,
+                flow,
+                showZones: showRoute && showZones
               }}
             />
             <TemperatureLegend
               year={year}
               forecastMode={forecastMode}
-              showRoute={showRoute}
+              showRoute={showRoute && !flowOnly}
+              flow={flowWindow ? flow : 'off'}
+              showZones={showRoute && showZones && !!flowWindow}
+              flowWindow={flowWindow}
               selected={
                 record && selected
                   ? { name: selected.name, celsius: record.celsius }

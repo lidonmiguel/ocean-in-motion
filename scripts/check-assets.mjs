@@ -19,7 +19,8 @@ for (const [stem, extension] of [
   ['seaAreas', '.geojson'],
   ['caspian', '.geojson'],
   ['temperatureLand', '.geojson'],
-  ['temperatureRoutes', '.json']
+  ['temperatureRoutes', '.json'],
+  ['sstGrid', '.json']
 ]) {
   const name = files.find(
     (file) => file.startsWith(stem + '-') && file.endsWith(extension)
@@ -37,5 +38,5 @@ assert(
   'Deferred sections must not be preloaded in the HTML'
 );
 log(
-  `Asset checks passed: initial JS ${entry.length} bytes; gzip ${compressed} bytes; four unchanged independent data assets.`
+  `Asset checks passed: initial JS ${entry.length} bytes; gzip ${compressed} bytes; five unchanged independent data assets.`
 );
