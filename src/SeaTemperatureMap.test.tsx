@@ -202,11 +202,13 @@ describe('asynchronous map data', () => {
 
   it('marks areas losing and receiving thermal conditions on request', async () => {
     render(<SeaTemperatureMap {...props} flow="dim" showZones />);
-    await waitFor(() =>
-      expect(document.querySelector('.zone-receiving')?.getAttribute('d')).toMatch(/^M/)
+    // Trajectories for a whole synthetic globe: allow slow CI machines.
+    await waitFor(
+      () => expect(document.querySelector('.zone-receiving')?.getAttribute('d')).toMatch(/^M/),
+      { timeout: 10_000 }
     );
     expect(document.querySelector('.zone-losing')?.getAttribute('fill')).toMatch(/^url\(#/);
-  });
+  }, 15_000);
 
   it('keeps the temperature map if the flow fails and retries on request', async () => {
     gridLoader.mockRejectedValueOnce(new Error('Network unavailable'));

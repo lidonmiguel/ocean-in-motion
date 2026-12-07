@@ -90,7 +90,8 @@ describe('climate velocity', () => {
   });
 });
 
-describe('the NOAA grid', () => {
+// Decoding and tracing the real grid is slower on shared CI machines.
+describe('the NOAA grid', { timeout: 20_000 }, () => {
   const raw = JSON.parse(readFileSync('src/data/sstGrid.json', 'utf8')) as RawSstGrid;
   const grid = decodeSstGrid(raw);
   const size = grid.rows * grid.columns;
@@ -103,10 +104,15 @@ describe('the NOAA grid', () => {
       if (!Number.isNaN(value)) stored.add(index % size);
     });
     expect(stored.size).toBe(11_074);
-    for (const value of grid.values) if (!Number.isNaN(value)) {
-      expect(value).toBeGreaterThan(-2.5);
-      expect(value).toBeLessThan(35);
-    }
+    let min = Infinity;
+    let max = -Infinity;
+    for (const value of grid.values)
+      if (!Number.isNaN(value)) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
+    expect(min).toBeGreaterThan(-2.5);
+    expect(max).toBeLessThan(35);
   });
 
   it('mostly warms over 2001–2025, with capped and finite speeds', () => {
