@@ -1,17 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
 import { GeoJsonLayer } from '@deck.gl/layers';
 import {
   loadMapGeometry,
+  loadSstGrid,
   loadTemperatureNetwork,
   type MapGeometry
 } from './data/mapAssets';
 import {
+  thermalZones,
+  velocityField,
+  velocityWindow,
+  type SstGrid
+} from './data/climateVelocity';
+import { FlowCanvas, StaticFlow, ThermalZones } from './FlowLayer';
+import { useReducedMotion } from './flowStyle';
+import {
   formatTemperature,
   recordsByYear,
   temperatureColor,
+  temperatureScalePosition,
   type SeaFeature
 } from './data/seaTemperatures';
 import { routeLegs, wrapLongitude } from './data/coolingRoute';
@@ -32,6 +42,19 @@ const COLORS = {
   estimated: [175, 185, 192, 230] as [number, number, number, number],
   ringDark: [16, 32, 43, 255] as [number, number, number, number],
   ringLight: [255, 255, 255, 255] as [number, number, number, number]
+};
+/**
+ * With the flow shown alone, seas keep only a dim slate lightness, so the
+ * particles carry the view without the temperature colours competing.
+ */
+const dimmedColor = (celsius: number): [number, number, number, number] => {
+  const t = temperatureScalePosition(celsius);
+  return [
+    Math.round(24 + 26 * t),
+    Math.round(38 + 28 * t),
+    Math.round(48 + 28 * t),
+    255
+  ];
 };
 const rgb = (color: readonly number[]) => `rgb(${color.slice(0, 3).join(',')})`;
 const isEstimated = (record: import('./data/seaTemperatures').TemperatureRecord) =>
@@ -136,7 +159,9 @@ export function SeaTemperatureMap({
   values,
   forecastMode = false,
   route = [],
-  showRoute = false
+  showRoute = false,
+  flow = 'off',
+  showZones = false
 }: {
   year: number;
   selectedAreaId: string | null;
@@ -147,11 +172,18 @@ export function SeaTemperatureMap({
   /** The selected sea's route toward cooler water, start first. */
   route?: RouteStop[];
   showRoute?: boolean;
+  /** Climate-velocity particles: dimmed under the route, or shown alone. */
+  flow?: 'off' | 'dim' | 'full';
+  /** Areas losing and receiving thermal conditions, from the same field. */
+  showZones?: boolean;
 }) {
   const [geometry, setGeometry] = useState<MapGeometry>();
   const [network, setNetwork] = useState<CoolingNetwork>();
   const [geometryError, setGeometryError] = useState(false);
   const [routeError, setRouteError] = useState(false);
+  const [grid, setGrid] = useState<SstGrid>();
+  const [flowError, setFlowError] = useState(false);
+  const reducedMotion = useReducedMotion();
   const [retry, setRetry] = useState(0);
   const seaAreas = geometry?.seaAreas ?? emptyAreas;
   const land = geometry?.land ?? emptyAreas;
@@ -174,7 +206,7 @@ export function SeaTemperatureMap({
     withRoute: boolean;
     legs: Position[][];
   } | null>(null);
-  const [, setViewTick] = useState(0);
+  const [viewTick, setViewTick] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const records = values ?? recordsByYear.get(year)!;
   const routeKey = route.map((stop) => stop.id).join('>');
@@ -185,6 +217,21 @@ export function SeaTemperatureMap({
         : [],
     [showRoute, network, routeKey]
   );
+
+  const flowWindow = grid ? velocityWindow(year, grid.startYear, grid.endYear) : null;
+  const field = useMemo(
+    () =>
+      grid && flowWindow
+        ? velocityField(grid, flowWindow)
+        : null,
+    // The field depends only on the window's years.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [grid, flowWindow?.start, flowWindow?.end]
+  );
+  // Trajectories take a few hundred milliseconds: keep the slider responsive.
+  const zoneField = useDeferredValue(flow !== 'off' && showZones ? field : null);
+  const zones = useMemo(() => (zoneField ? thermalZones(zoneField) : null), [zoneField]);
+  const drawRoute = flow !== 'full';
 
   const coast = useMemo(
     () =>
@@ -228,6 +275,24 @@ export function SeaTemperatureMap({
       active = false;
     };
   }, [showRoute, ready, fallback, retry]);
+
+  useEffect(() => {
+    if (flow === 'off' || (!ready && !fallback)) return;
+    let active = true;
+    loadSstGrid()
+      .then((value) => {
+        if (active) {
+          setGrid(value);
+          setFlowError(false);
+        }
+      })
+      .catch(() => {
+        if (active) setFlowError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [flow, ready, fallback, retry]);
 
   useEffect(() => {
     if (!container.current || fallback || !geometry) return;
@@ -359,7 +424,9 @@ export function SeaTemperatureMap({
       stroked: true,
       pickable: true,
       getFillColor: (item) =>
-        temperatureColor(records.get(item.properties.id)!.celsius),
+        flow === 'full'
+          ? dimmedColor(records.get(item.properties.id)!.celsius)
+          : temperatureColor(records.get(item.properties.id)!.celsius),
       getLineColor: (item) =>
         isEstimated(records.get(item.properties.id)!)
           ? COLORS.estimated
@@ -368,7 +435,7 @@ export function SeaTemperatureMap({
         isEstimated(records.get(item.properties.id)!) ? 1.5 : 0.6,
       lineWidthUnits: 'pixels',
       updateTriggers: {
-        getFillColor: [records],
+        getFillColor: [records, flow],
         getLineColor: [records],
         getLineWidth: [records]
       },
@@ -421,7 +488,12 @@ export function SeaTemperatureMap({
       overlay.current?.setProps({
         layers: [seaLayer, landLayer, ...selectionLayers]
       });
-  }, [ready, fallback, records, selectedAreaId, onSelectArea, seaAreas, land]);
+  }, [ready, fallback, records, selectedAreaId, onSelectArea, seaAreas, land, flow]);
+
+  const projectLive = (point: Position): [number, number] => {
+    const { x, y } = liveMap!.project(point);
+    return [x, y];
+  };
 
   return (
     <div className="map-wrap">
@@ -439,6 +511,14 @@ export function SeaTemperatureMap({
               Retry map
             </button>
           )}
+        </div>
+      )}
+      {flowError && flow !== 'off' && (
+        <div className="map-load-note" role="alert">
+          The flow could not be drawn. The temperature map remains available.
+          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+            Retry flow
+          </button>
         </div>
       )}
       {routeError && showRoute && (
@@ -462,7 +542,46 @@ export function SeaTemperatureMap({
         role="img"
         aria-label={`${forecastMode ? 'Experimental temperature forecast' : 'Mean temperature'} · annual surface values for ${year}, by sea and ocean. Select a region to see its history.`}
       />
-      {ready && !fallback && legs.length > 0 && liveMap && size.width > 0 && (
+      {ready && !fallback && field && flow !== 'off' && liveMap && size.width > 0 && (
+        <>
+          {(zones || reducedMotion) && (
+            <svg
+              className="flow-layer"
+              width={size.width}
+              height={size.height}
+              viewBox={`0 0 ${size.width} ${size.height}`}
+            >
+              {zones && zoneField && (
+                <ThermalZones field={zoneField} zones={zones} project={projectLive} />
+              )}
+              {reducedMotion && (
+                <StaticFlow
+                  field={field}
+                  project={projectLive}
+                  dimmed={flow === 'dim'}
+                  spacing={liveMap.getZoom() > 3 ? 2 : 4}
+                />
+              )}
+            </svg>
+          )}
+          {!reducedMotion && (
+            <FlowCanvas
+              field={field}
+              project={projectLive}
+              unproject={(x, y) => {
+                const { lng, lat } = liveMap.unproject([x, y]);
+                return [lng, lat];
+              }}
+              degreesPerPixel={360 / (512 * 2 ** liveMap.getZoom())}
+              width={size.width}
+              height={size.height}
+              viewKey={viewTick}
+              dimmed={flow === 'dim'}
+            />
+          )}
+        </>
+      )}
+      {ready && !fallback && drawRoute && legs.length > 0 && liveMap && size.width > 0 && (
         <svg
           className="route-layer"
           width={size.width}
@@ -473,10 +592,7 @@ export function SeaTemperatureMap({
             key={routeKey}
             legs={legs}
             stops={route}
-            project={(point) => {
-              const { x, y } = liveMap.project(point);
-              return [x, y];
-            }}
+            project={projectLive}
             width={size.width}
             height={size.height}
           />
@@ -496,7 +612,11 @@ export function SeaTemperatureMap({
                 <path
                   key={item.properties.id}
                   d={geometryPath(item.geometry)}
-                  fill={rgb(temperatureColor(records.get(item.properties.id)!.celsius))}
+                  fill={rgb(
+                    flow === 'full'
+                      ? dimmedColor(records.get(item.properties.id)!.celsius)
+                      : temperatureColor(records.get(item.properties.id)!.celsius)
+                  )}
                   fillRule="evenodd"
                   stroke={rgb(
                     isEstimated(records.get(item.properties.id)!)
@@ -529,7 +649,23 @@ export function SeaTemperatureMap({
                   />
                 ))
               )}
-            {legs.length > 0 && (
+            {field && flow !== 'off' && (
+              <>
+                {zones && zoneField && (
+                  <ThermalZones
+                    field={zoneField}
+                    zones={zones}
+                    project={([lon, lat]) => svgPosition(lon, lat)}
+                  />
+                )}
+                <StaticFlow
+                  field={field}
+                  project={([lon, lat]) => svgPosition(lon, lat)}
+                  dimmed={flow === 'dim'}
+                />
+              </>
+            )}
+            {drawRoute && legs.length > 0 && (
               <RouteOverlay
                 key={routeKey}
                 legs={legs}

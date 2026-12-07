@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MapGeometry } from './data/mapAssets';
+import type { SstGrid } from './data/climateVelocity';
 import { SeaTemperatureMap } from './SeaTemperatureMap';
 import { readFileSync } from 'node:fs';
 
@@ -17,13 +18,15 @@ const mapLibreStyles = readFileSync(
   'utf8'
 );
 
-const { geometryLoader, networkLoader } = vi.hoisted(() => ({
+const { geometryLoader, networkLoader, gridLoader } = vi.hoisted(() => ({
   geometryLoader: vi.fn(),
-  networkLoader: vi.fn()
+  networkLoader: vi.fn(),
+  gridLoader: vi.fn()
 }));
 vi.mock('./data/mapAssets', () => ({
   loadMapGeometry: geometryLoader,
-  loadTemperatureNetwork: networkLoader
+  loadTemperatureNetwork: networkLoader,
+  loadSstGrid: gridLoader
 }));
 vi.mock('maplibre-gl', () => ({
   Map: class {
@@ -67,6 +70,18 @@ const route = [
   { id: 'black', name: 'Black Sea', celsius: 16.55 },
   { id: 'iho-sea-of-azov', name: 'Sea of Azov', celsius: 14.5 }
 ];
+/** A global grid warming 0.03 °C a year, cooler toward the poles. */
+function syntheticGrid(): SstGrid {
+  const rows = 89;
+  const columns = 180;
+  const years = 25;
+  const values = new Float32Array(years * rows * columns);
+  for (let t = 0; t < years; t++)
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < columns; c++)
+        values[(t * rows + r) * columns + c] = 30 - 0.3 * Math.abs(-88 + 2 * r) + 0.03 * t;
+  return { lat0: -88, lon0: 0, rows, columns, step: 2, startYear: 2001, endYear: 2025, values };
+}
 const props = {
   year: 2025,
   selectedAreaId: 'black',
@@ -77,6 +92,7 @@ const props = {
 beforeEach(() => {
   geometryLoader.mockReset().mockResolvedValue(geometry);
   networkLoader.mockReset().mockResolvedValue({ nodes: [], links: [] });
+  gridLoader.mockReset().mockResolvedValue(syntheticGrid());
   vi.stubGlobal('matchMedia', () => ({
     matches: true,
     addEventListener: vi.fn(),
@@ -155,6 +171,51 @@ describe('asynchronous map data', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Retry route' })).toBeNull()
     );
+  });
+
+  it('draws the flow as still lines over the fallback map, without loading it when off', async () => {
+    const { unmount } = render(<SeaTemperatureMap {...props} flow="off" />);
+    await screen.findByRole('img', { name: 'Map of surface temperatures by region in 2025' });
+    expect(gridLoader).not.toHaveBeenCalled();
+    unmount();
+    render(<SeaTemperatureMap {...props} flow="dim" />);
+    await waitFor(() =>
+      expect(document.querySelector('.static-flow-warming')?.getAttribute('d')).toMatch(/^M/)
+    );
+    expect(document.querySelector('.static-flow')!.classList.contains('flow-dimmed')).toBe(true);
+    // Warming everywhere: nothing points toward warmer water.
+    expect(document.querySelector('.static-flow-cooling')!.getAttribute('d')).toBe('');
+  });
+
+  it('shows the flow alone over dimmed seas and without the route', async () => {
+    networkLoader.mockResolvedValue({
+      nodes: [],
+      links: [{ from: 'black:0', to: 'iho-sea-of-azov:0', proximityKm: 1, path: [[31, 43], [35, 45.5]] }]
+    });
+    render(<SeaTemperatureMap {...props} route={route} showRoute flow="full" />);
+    await waitFor(() => expect(document.querySelector('.static-flow')).not.toBeNull());
+    expect(document.querySelector('.static-flow')!.classList.contains('flow-dimmed')).toBe(false);
+    expect(document.querySelector('.route-line')).toBeNull();
+    const sea = screen.getByText(/Black Sea:/).parentElement!;
+    expect(sea.getAttribute('fill')).toMatch(/^rgb\((2[4-9]|[34]\d|50),/);
+  });
+
+  it('marks areas losing and receiving thermal conditions on request', async () => {
+    render(<SeaTemperatureMap {...props} flow="dim" showZones />);
+    // Trajectories for a whole synthetic globe: allow slow CI machines.
+    await waitFor(
+      () => expect(document.querySelector('.zone-receiving')?.getAttribute('d')).toMatch(/^M/),
+      { timeout: 10_000 }
+    );
+    expect(document.querySelector('.zone-losing')?.getAttribute('fill')).toMatch(/^url\(#/);
+  }, 15_000);
+
+  it('keeps the temperature map if the flow fails and retries on request', async () => {
+    gridLoader.mockRejectedValueOnce(new Error('Network unavailable'));
+    render(<SeaTemperatureMap {...props} flow="dim" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry flow' }));
+    await waitFor(() => expect(gridLoader).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(document.querySelector('.static-flow')).not.toBeNull());
   });
 
   it('offers retry after a geometry failure and recovers the map', async () => {

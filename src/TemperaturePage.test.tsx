@@ -42,7 +42,10 @@ describe('reviewed temperature forecasts', () => {
     // The route is on by default, explained in one visible sentence.
     expect(html).toContain('Where marine life would move');
     expect(html).toMatch(/id="route-toggle"[^>]*checked/);
-    expect(html).toContain('Each step of the route goes to the coolest neighboring sea.');
+    expect(html).toContain(
+      'Direction marine life would need to move to stay at the same temperature. Each step of the route goes to the coolest neighboring sea. Illustrative, not ocean currents.'
+    );
+    expect(html).toContain('Each step of the route goes to the coolest');
     expect(html).toContain('Illustrative, not ocean currents.');
     expect(html).not.toMatch(/Show paths toward cooler seas|Pause paths|paths-tooltip/);
     // Default sea: the Gulf of California, four steps to the Arctic in 2025.
@@ -100,6 +103,22 @@ describe('reviewed temperature forecasts', () => {
     const okhotsk = page('iho-gulf-of-california', 2020);
     expect(okhotsk).toContain('<dt>Steps</dt><dd>2</dd>');
     expect(okhotsk).toContain('<dt>Ends in</dt><dd>Sea of Okhotsk</dd>');
+  });
+
+  it('offers the flow alone and thermal zones, and says which years drive the flow', () => {
+    const page = (initialYear: number) =>
+      renderToStaticMarkup(<TemperaturePage initialYear={initialYear} />);
+    const html = page(2025);
+    expect(html).toMatch(/id="flow-only"[^>]*type="checkbox"/);
+    expect(html).not.toMatch(/id="flow-only"[^>]*checked/);
+    expect(html).toContain('Show flow only');
+    expect(html).toContain('Areas losing / receiving thermal conditions');
+    expect(html).toContain('About temperature, not species.');
+    expect(html).toContain('Flow from the 2001–2025 warming trend.');
+    expect(html).toContain('Toward cooler water');
+    expect(html).toContain('Toward warmer water');
+    expect(page(2000)).toContain('The flow needs 20 years of NOAA data, so it starts in 2001.');
+    expect(page(2030)).toContain('forecast years have no grid to extend it.');
   });
 
   it('adds published context on marine life without predicting species', () => {

@@ -329,6 +329,26 @@ a:hover {
   font-size: var(--fs-xs);
   line-height: 1.5;
 }
+/* Sub-options of the marine-life view, indented under their switch */
+.route-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 0 30px;
+}
+.route-options .route-explainer {
+  margin-left: 28px;
+}
+.route-option input {
+  width: 18px;
+  height: 18px;
+}
+.route-option label {
+  font-weight: 400;
+}
+.route-options .flow-note {
+  margin-left: 0;
+}
 
 /* Buttons */
 .secondary-button,
@@ -384,6 +404,10 @@ a:hover {
 .map-wrap {
   position: absolute;
   inset: 0;
+}
+.map-canvas .maplibregl-ctrl-top-right {
+  /* Zoom buttons stay above the flow and the route drawn over the map */
+  z-index: 4;
 }
 .map-canvas .maplibregl-canvas {
   outline: none;
@@ -463,6 +487,41 @@ a:hover {
 }
 .map-load-note button {
   margin-left: 12px;
+}
+
+/* Climate-velocity flow and thermal zones, between the map and the route */
+.flow-canvas,
+.flow-layer {
+  position: absolute;
+  inset: 0;
+  /* Above deck.gl's map layer (z-index 2), below the route (3) */
+  z-index: 2;
+  pointer-events: none;
+}
+.flow-dimmed {
+  opacity: 0.7;
+}
+.static-flow path {
+  fill: none;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.static-flow-warming {
+  stroke: rgb(238 242 245 / 0.75);
+}
+.static-flow-cooling {
+  stroke: rgb(150 200 255 / 0.85);
+}
+.zone-backing {
+  fill: rgb(16 32 43 / 0.5);
+}
+.zone-hatch {
+  stroke: #f2f5f7;
+  stroke-width: 1.6;
+}
+.zone-dot {
+  fill: #f2f5f7;
 }
 
 /* Route overlay, above the map */
@@ -624,6 +683,24 @@ a:hover {
 }
 .legend-route {
   flex: none;
+}
+.legend-flow,
+.legend-zones {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.legend-flow svg,
+.legend-zones svg {
+  flex: none;
+}
+.legend-particle {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.legend-flow .legend-note {
+  flex-basis: 100%;
 }
 .legend-route .route-casing {
   stroke-width: 6;
