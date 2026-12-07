@@ -6,7 +6,7 @@ import type { SeaFeature } from './seaTemperatures';
 import {
   prepareTemperatureNetwork,
   type CoolingNetwork
-} from './temperatureFlows';
+} from './routeNetwork';
 
 export type MapGeometry = {
   seaAreas: { type: 'FeatureCollection'; features: SeaFeature[] };

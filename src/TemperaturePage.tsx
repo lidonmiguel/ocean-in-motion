@@ -1,6 +1,16 @@
 import { lazy, useState } from 'react';
 import { DeferredContent } from './DeferredContent';
+import { RegionCombobox } from './RegionCombobox';
 import { TemperatureHistoryChart } from './TemperatureHistoryChart';
+import { TemperatureLegend } from './TemperatureLegend';
+import {
+  coolestNeighborRoute,
+  summariseRoute
+} from './data/coolingRoute';
+import {
+  comparisonPeriods,
+  comparisonSummary
+} from './data/temperatureComparison';
 import {
   buildTemperatureCsv,
   forecastMetadata,
@@ -14,6 +24,7 @@ import {
   availableYears,
   formatTemperature,
   seaRegions,
+  temperatureColor,
   type TemperatureRecord
 } from './data/seaTemperatures';
 
@@ -46,29 +57,21 @@ function downloadCsv() {
 
 export function TemperaturePage({
   initialYear = lastYear,
-  initialAreaId = 'med-west'
+  // Default: a well-known sea whose route is long and changes with the year
+  // (to the Arctic via the Bering Sea in some years, to the Sea of Okhotsk in others).
+  initialAreaId = 'iho-gulf-of-california'
 }: { initialYear?: number; initialAreaId?: string } = {}) {
   const [year, setYear] = useState(initialYear);
   const [areaId, setAreaId] = useState(initialAreaId);
   const forecastMode = year > lastYear;
   const [worldViewKey, setWorldViewKey] = useState(0);
-  const [search, setSearch] = useState('');
-  const [showCooling, setShowCooling] = useState(true);
-  const [motionPaused, setMotionPaused] = useState(false);
+  const [showRoute, setShowRoute] = useState(true);
   const values =
     timelineByYear.get(year) ?? new Map<string, TemperatureRecord>();
   const areas = seaRegions
     .filter((item) => values.has(item.id))
     .sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const selected = seaRegions.find((item) => item.id === areaId);
-  const normalize = (value: string) =>
-    value
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLocaleLowerCase('en');
-  const visibleAreas = areas.filter((item) =>
-    normalize(item.name).includes(normalize(search.trim()))
-  );
   const record = values.get(areaId);
   const estimated = record?.method === 'estimated';
   const derivedForecast = record?.forecastBasis === 'estimated-history';
@@ -78,6 +81,20 @@ export function TemperaturePage({
     .filter(Boolean)
     .join(' and ');
   const series = timelineSeries(areaId);
+  const routeIds = coolestNeighborRoute(areaId, values);
+  const routeStops = routeIds.map((id) => ({
+    id,
+    name: areaNames.get(id) ?? id,
+    celsius: values.get(id)!.celsius
+  }));
+  const routeSummary = summariseRoute(routeIds, values);
+  const { change } = comparisonSummary(areaId);
+  const [[earlyStart, earlyEnd], [recentStart, recentEnd]] = comparisonPeriods;
+  const basisLabel = forecastMode
+    ? `Forecast for ${year}, ${derivedForecast ? 'from estimated history' : 'from NOAA history'}`
+    : estimated
+      ? `Estimate from neighboring regions, ${year}`
+      : `NOAA annual mean, ${year}`;
   const rangeEnd = timelineYears.at(-1)!;
   type Quality = { mae: number; coverage: number; n: number };
   const quality = (forecastMetadata.testByHorizon as Record<string, Quality>)[
@@ -90,148 +107,79 @@ export function TemperaturePage({
   return (
     <div className="app-shell">
       <header className="site-header">
-        <div className="identity">
-          <div className="mark" aria-hidden="true">
-            <span>≈</span>
-          </div>
-          <div>
-            <div className="eyebrow">EXPERIMENTAL ATLAS / 01</div>
-            <h1>
-              Ocean <em>in Motion</em>
-            </h1>
-          </div>
-        </div>
-        <div className="header-right">
-          <span>SURFACE WATERS</span>
-          <span className="scenario-pill">
-            HISTORY AND FORECAST · {firstYear}–{rangeEnd}
-          </span>
-        </div>
+        <h1>Ocean in Motion</h1>
+        <p>
+          Sea-surface temperature of {areas.length} seas and oceans,{' '}
+          {firstYear}–{rangeEnd}
+        </p>
       </header>
       <main className="workspace temperature-workspace">
         <aside className="selector-panel" aria-label="Temperature controls">
-          <div className="section-index">01 / EXPLORE</div>
-          <h2>
-            The temperature
-            <br />
-            <em>of every sea.</em>
-          </h2>
-          <p className="intro">
-            Explore 1982–2030 in one continuous series. ≈ marks estimated
-            history and ↗ marks forecasts from 2026.
-          </p>
-          <div className="fine-rule" />
-          <label className="field-label" htmlFor="temperature-year">
-            YEAR · {year} · {forecastMode ? 'FORECAST' : 'HISTORY'}
-          </label>
-          <input
-            id="temperature-year"
-            className="year-slider"
-            type="range"
-            min={firstYear}
-            max={rangeEnd}
-            value={year}
-            onChange={(event) => setYear(Number(event.target.value))}
-          />
-          <div className="year-ends">
-            <span>{firstYear}</span>
-            <span>{rangeEnd}</span>
-          </div>
-          <p className="timeline-note">
-            History through 2025 · forecasts for 2026–2030 in all 102 regions.
-          </p>
-          <label className="cooling-toggle">
+          <div className="year-control">
+            <label className="field-label" htmlFor="temperature-year">
+              Year
+            </label>
+            <p className="year-readout">
+              <output htmlFor="temperature-year">{year}</output>
+              <span>{forecastMode ? 'Forecast' : 'History'}</span>
+            </p>
             <input
-              type="checkbox"
-              checked={showCooling}
-              onChange={(event) => setShowCooling(event.target.checked)}
+              id="temperature-year"
+              className="year-slider"
+              type="range"
+              min={firstYear}
+              max={rangeEnd}
+              value={year}
+              onChange={(event) => setYear(Number(event.target.value))}
             />
-            <span>Show paths toward cooler seas</span>
-          </label>
-          {showCooling && (
-            <button
-              type="button"
-              className="view-switch cooling-pause"
-              aria-pressed={motionPaused}
-              onClick={() => setMotionPaused((paused) => !paused)}
-            >
-              {motionPaused ? 'Resume paths' : 'Pause paths'}
-            </button>
-          )}
-          <p className="cooling-note">
-            Lines start from different parts of each region. From its position,
-            each line finds the nearest cooler sea among neighbors touching its
-            current region. On arrival, it compares only the new region’s
-            neighbors. Without a cooler neighbor, it loops locally and fades
-            away. This is an illustrative animation, not a real current or a
-            physical simulation.
-          </p>
-          <label className="field-label" htmlFor="sea-select">
-            SEA OR OCEAN
-          </label>
-          <select
-            id="sea-select"
-            className="temperature-select"
-            value={areaId}
-            onChange={(event) => setAreaId(event.target.value)}
-          >
-            {areas.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          <label className="field-label" htmlFor="sea-search">
-            FIND A SEA OR OCEAN
-          </label>
-          <input
-            id="sea-search"
-            className="temperature-select"
-            type="search"
-            placeholder="E.g. Caspian Sea"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <div
-            className="temperature-region-list"
-            role="region"
-            aria-label="Regional temperatures in the selected year"
-          >
-            {visibleAreas.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                className={`temperature-region ${areaId === item.id ? 'active' : ''}`}
-                onClick={() => setAreaId(item.id)}
-              >
-                <span>{item.name}</span>
-                <strong>{formatTemperature(values.get(item.id)!)}</strong>
-              </button>
-            ))}
-            {visibleAreas.length === 0 && (
-              <p className="source-note" role="status">
-                No regions match that name.
-              </p>
-            )}
-          </div>
-          <div className="sidebar-bottom">
-            <span className="asterisk">✳</span>
-            <p>
-              <strong>One series, two periods.</strong> NOAA-derived or
-              estimated history through 2025; experimental forecasts from 2026.
-              Estimated regions retain their donor regions.
+            <div className="year-ends">
+              <span>{firstYear}</span>
+              <span>{rangeEnd}</span>
+            </div>
+            <p className="timeline-note">
+              History through {lastYear}; experimental forecasts for{' '}
+              {lastYear + 1}–{rangeEnd}. ≈ marks estimated history and ↗ marks
+              forecasts.
             </p>
           </div>
-        </aside>
-        <section className="map-panel" aria-label="Marine temperature map">
-          <div className="map-header">
-            <div>
-              <div className="section-index">02 / VIEW</div>
-              <h2>Surface temperature · {year}</h2>
+          <RegionCombobox
+            label="Sea or ocean"
+            regions={areas}
+            values={values}
+            selectedId={areaId}
+            onSelect={setAreaId}
+          />
+          <div className="route-control">
+            <div className="route-toggle">
+              <input
+                id="route-toggle"
+                type="checkbox"
+                checked={showRoute}
+                onChange={(event) => setShowRoute(event.target.checked)}
+                aria-describedby="route-explainer"
+              />
+              <label htmlFor="route-toggle">Where marine life would move</label>
             </div>
+            <p id="route-explainer" className="route-explainer">
+              Each step of the route goes to the coolest neighboring sea.
+              Illustrative, not ocean currents.
+            </p>
+          </div>
+          <p className="sidebar-note">
+            One series, two periods: NOAA-derived or estimated history through{' '}
+            {lastYear}, experimental forecasts from {lastYear + 1}. Estimated
+            regions keep their donor regions.
+          </p>
+        </aside>
+        <section className="map-panel" aria-labelledby="map-title">
+          <div className="map-header">
+            <h2 id="map-title">
+              Surface temperature, {year}
+              {forecastMode ? ' (forecast)' : ''}
+            </h2>
             <button
               type="button"
-              className="world-view-button"
+              className="secondary-button"
               onClick={() => setWorldViewKey((key) => key + 1)}
             >
               View world map
@@ -248,45 +196,53 @@ export function TemperaturePage({
                 worldViewKey,
                 values,
                 forecastMode,
-                showCooling,
-                motionPaused
+                route: routeStops,
+                showRoute
               }}
+            />
+            <TemperatureLegend
+              year={year}
+              forecastMode={forecastMode}
+              showRoute={showRoute}
+              selected={
+                record && selected
+                  ? { name: selected.name, celsius: record.celsius }
+                  : undefined
+              }
             />
           </div>
           <div className="map-bottom">
-            <div className="temperature-legend">
-              <span>COLD</span>
-              <i />
-              <span>WARM</span>
-              <small>−2 °C → 32 °C</small>
-              <span className="estimate-key">
-                <i /> {forecastMode ? '↗ Forecast' : '≈ Estimated'}
-              </span>
-            </div>
-            <span className="map-hint">Click a region · drag to pan</span>
+            <p className="map-credit">
+              {forecastMode
+                ? 'Statistical forecast based on NOAA ERSSTv6 history.'
+                : 'NOAA ERSSTv6 and neighboring-region estimates.'}{' '}
+              Marine boundaries: IHO / VLIZ (CC BY 4.0). Caspian and coastline:
+              Natural Earth.
+            </p>
+            <p className="map-hint">Click a region; drag to pan.</p>
           </div>
         </section>
         <aside
           className="info-panel temperature-info"
           aria-label="Marine region details"
         >
-          <div className="section-index">03 / UNDERSTAND</div>
-          <div className="info-tag">
-            <span />{' '}
-            {forecastMode
-              ? derivedForecast
-                ? 'FORECAST · ESTIMATED BASIS'
-                : 'FORECAST · NOAA BASIS'
-              : estimated
-                ? 'ANNUAL ESTIMATE'
-                : 'ANNUAL NOAA MEAN'}
-          </div>
           <h2>{selected?.name ?? 'Select a region'}</h2>
-          <p className="latin">Sea surface · {year}</p>
-          <div className="cyan-rule" />
+          <p className="basis-label">{basisLabel}</p>
           <p className="temperature-value">
             {record ? formatTemperature(record) : 'No data'}
           </p>
+          {change !== undefined && (
+            <p className="temperature-change">
+              <strong>
+                {change >= 0 ? '+' : '−'}
+                {Math.abs(change).toFixed(1)} °C
+              </strong>{' '}
+              <span>
+                mean {recentStart}–{recentEnd} vs. mean {earlyStart}–{earlyEnd}
+                {estimated || derivedForecast ? '; estimated history' : ''}
+              </span>
+            </p>
+          )}
           {forecastMode && record && (
             <section
               className="forecast-evidence"
@@ -296,12 +252,12 @@ export function TemperaturePage({
                 <strong>{forecastModelLabel}</strong>
               </p>
               <p>
-                History through 2025 · horizon {year - lastYear}{' '}
+                History through {lastYear}; horizon {year - lastYear}{' '}
                 {year - lastYear === 1 ? 'year' : 'years'}.
               </p>
               {forecastMetadata.model === 'persistence' && (
                 <p>
-                  Preserves the 2025 value: this baseline had the lowest
+                  Preserves the {lastYear} value: this baseline had the lowest
                   development error across the{' '}
                   {Object.keys(forecastMetadata.testByArea).length} evaluated
                   NOAA regions.
@@ -339,7 +295,7 @@ export function TemperaturePage({
                   </p>
                   <p>
                     Test 2021–2025, horizon {year - lastYear}: MAE{' '}
-                    {quality?.mae.toFixed(2)} °C · coverage{' '}
+                    {quality?.mae.toFixed(2)} °C, coverage{' '}
                     {(100 * (quality?.coverage ?? 0)).toFixed(0)}% across{' '}
                     {quality?.n} NOAA regions.
                   </p>
@@ -354,7 +310,7 @@ export function TemperaturePage({
                 target="_blank"
                 rel="noreferrer"
               >
-                Evaluation and limitations ↗
+                Evaluation and limitations (opens in a new tab)
               </a>
             </section>
           )}
@@ -366,40 +322,109 @@ export function TemperaturePage({
             </p>
           )}
           <TemperatureHistoryChart areaId={areaId} selectedYear={year} />
-          <div
-            className="temperature-history"
-            role="region"
-            aria-label="Annual temperature table for the selected region"
-          >
-            <table>
-              <thead>
-                <tr>
-                  <th>Year</th>
-                  <th>Temperature</th>
-                </tr>
-              </thead>
-              <tbody>
-                {series.map((row) => (
-                  <tr
-                    key={row.year}
-                    className={row.year === year ? 'selected' : ''}
-                  >
-                    <td>
-                      {row.year}
-                      {row.method === 'forecast' ? ' · forecast' : ''}
-                    </td>
-                    <td>{formatTemperature(row)}</td>
+          {showRoute && (
+            <section className="route-summary" aria-labelledby="route-summary-title">
+              <h3 id="route-summary-title">Route toward cooler water, {year}</h3>
+              {routeSummary.kind === 'isolated' && (
+                <p className="route-message">
+                  This sea has no neighboring seas on the map, so there is no
+                  route.
+                </p>
+              )}
+              {routeSummary.kind === 'coolest' && (
+                <p className="route-message">
+                  Already the coolest sea among its neighbors.
+                </p>
+              )}
+              {routeSummary.kind === 'one' && (
+                <>
+                  <p className="route-message">
+                    Cooler water is just one step away, in{' '}
+                    {areaNames.get(routeSummary.end)}.
+                  </p>
+                  <p className="route-delta">
+                    {routeSummary.coolerBy.toFixed(1)} °C cooler
+                  </p>
+                </>
+              )}
+              {routeSummary.kind === 'many' && (
+                <dl className="route-stats">
+                  <div>
+                    <dt>Steps</dt>
+                    <dd>{routeSummary.steps}</dd>
+                  </div>
+                  <div>
+                    <dt>Cooler by</dt>
+                    <dd>{routeSummary.coolerBy.toFixed(1)} °C</dd>
+                  </div>
+                  <div>
+                    <dt>Ends in</dt>
+                    <dd>{areaNames.get(routeSummary.end)}</dd>
+                  </div>
+                </dl>
+              )}
+              {routeStops.length > 1 && (
+                <ol className="route-steps">
+                  {routeStops.map((stop) => (
+                    <li key={stop.id}>
+                      <span
+                        className="route-step-dot"
+                        style={{
+                          background: `rgb(${temperatureColor(stop.celsius).slice(0, 3).join(',')})`
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span>{stop.name}</span>
+                      <span className="route-step-value">
+                        {stop.celsius.toFixed(1).replace('-', '−')} °C
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+          )}
+          <details className="temperature-history">
+            <summary>
+              Annual values, {firstYear}–{rangeEnd}
+            </summary>
+            <div
+              className="temperature-history-scroll"
+              role="region"
+              aria-label="Annual temperature table for the selected region"
+              tabIndex={0}
+            >
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Year</th>
+                    <th scope="col">Temperature</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {series.map((row) => (
+                    <tr
+                      key={row.year}
+                      className={row.year === year ? 'selected' : ''}
+                      aria-current={row.year === year ? 'true' : undefined}
+                    >
+                      <td>
+                        {row.year}
+                        {row.method === 'forecast' ? ', forecast' : ''}
+                      </td>
+                      <td>{formatTemperature(row)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
           <button
             type="button"
-            className="view-switch export-button"
+            className="secondary-button export-button"
             onClick={downloadCsv}
           >
-            Download history and forecasts (CSV) ↓
+            Download history and forecasts (CSV)
           </button>
           <p className="source-note">
             Reconstructed data:{' '}
@@ -431,9 +456,12 @@ export function TemperaturePage({
         componentProps={{ areaId, year, onYearChange: setYear }}
       />
       <footer className="site-footer">
-        <span>OCEAN IN MOTION © PROTOTYPE</span>
-        <span>HISTORY 1982–2025 · EXPERIMENTAL FORECAST 2026–2030</span>
-        <span>{areas.length} REGIONS</span>
+        <span>Ocean in Motion, a prototype</span>
+        <span>
+          History {firstYear}–{lastYear}; experimental forecast {lastYear + 1}–
+          {rangeEnd}
+        </span>
+        <span>{areas.length} regions</span>
       </footer>
     </div>
   );

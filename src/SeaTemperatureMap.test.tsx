@@ -63,6 +63,10 @@ const geometry: MapGeometry = {
   },
   land: { type: 'FeatureCollection', features: [] }
 };
+const route = [
+  { id: 'black', name: 'Black Sea', celsius: 16.55 },
+  { id: 'iho-sea-of-azov', name: 'Sea of Azov', celsius: 14.5 }
+];
 const props = {
   year: 2025,
   selectedAreaId: 'black',
@@ -95,7 +99,7 @@ describe('asynchronous map data', () => {
       style.textContent = css;
       document.head.append(style);
     }
-    render(<SeaTemperatureMap {...props} showCooling={false} />);
+    render(<SeaTemperatureMap {...props} />);
     await screen.findByRole('img', {
       name: 'Map of surface temperatures by region in 2025'
     });
@@ -106,8 +110,8 @@ describe('asynchronous map data', () => {
     expect(getComputedStyle(canvas.parentElement!).position).toBe('absolute');
   });
 
-  it('keeps the SVG fallback selectable without requesting disabled paths', async () => {
-    render(<SeaTemperatureMap {...props} showCooling={false} />);
+  it('keeps the SVG fallback selectable without requesting a hidden route', async () => {
+    render(<SeaTemperatureMap {...props} showRoute={false} />);
     await screen.findByRole('img', {
       name: 'Map of surface temperatures by region in 2025'
     });
@@ -116,10 +120,31 @@ describe('asynchronous map data', () => {
     expect(props.onSelectArea).toHaveBeenCalledWith('black');
   });
 
+  it('draws the selected route with numbered stops over the fallback map', async () => {
+    networkLoader.mockResolvedValue({
+      nodes: [],
+      links: [
+        {
+          from: 'black:0',
+          to: 'iho-sea-of-azov:0',
+          proximityKm: 1,
+          path: [
+            [31, 43],
+            [35, 45.5]
+          ]
+        }
+      ]
+    });
+    render(<SeaTemperatureMap {...props} route={route} showRoute />);
+    expect(await screen.findByText('1. Black Sea, 16.6 °C')).toBeDefined();
+    expect(screen.getByText('2. Sea of Azov, 14.5 °C')).toBeDefined();
+    expect(document.querySelectorAll('.route-line')).toHaveLength(1);
+  });
+
   it('keeps the temperature map available if routes fail and retries on request', async () => {
     networkLoader.mockRejectedValueOnce(new Error('Network unavailable'));
-    render(<SeaTemperatureMap {...props} />);
-    const retry = await screen.findByRole('button', { name: 'Retry paths' });
+    render(<SeaTemperatureMap {...props} route={route} showRoute />);
+    const retry = await screen.findByRole('button', { name: 'Retry route' });
     expect(
       screen.getByRole('img', {
         name: 'Map of surface temperatures by region in 2025'
@@ -128,13 +153,13 @@ describe('asynchronous map data', () => {
     fireEvent.click(retry);
     await waitFor(() => expect(networkLoader).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Retry paths' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Retry route' })).toBeNull()
     );
   });
 
   it('offers retry after a geometry failure and recovers the map', async () => {
     geometryLoader.mockRejectedValueOnce(new Error('Network unavailable'));
-    render(<SeaTemperatureMap {...props} showCooling={false} />);
+    render(<SeaTemperatureMap {...props} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Retry map' }));
     await screen.findByRole('img', {
       name: 'Map of surface temperatures by region in 2025'

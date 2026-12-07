@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
-import { GeoJsonLayer, PathLayer } from '@deck.gl/layers';
+import { GeoJsonLayer } from '@deck.gl/layers';
 import {
   loadMapGeometry,
   loadTemperatureNetwork,
@@ -14,23 +14,73 @@ import {
   temperatureColor,
   type SeaFeature
 } from './data/seaTemperatures';
-import { FLOW_STYLE, type FlowSegment } from './data/flowAnimation';
-import {
-  coolingFlowFrame,
-  coolingSvgPath,
-  temperatureFlows,
-  type CoolingNetwork,
-  type CoolingFrame
-} from './data/temperatureFlows';
+import { routeLegs, wrapLongitude } from './data/coolingRoute';
+import type { CoolingNetwork, Position } from './data/routeNetwork';
+import { RouteOverlay, type RouteStop } from './RouteOverlay';
 
 const emptyAreas: MapGeometry['seaAreas'] = {
   type: 'FeatureCollection',
   features: []
 };
-const svgPosition = (lon: number, lat: number) => [
+// Map surfaces: slate water behind the data, neutral grey land, seams in the
+// background colour so neighboring seas stay distinct, a light outline for
+// estimated regions and a dark-then-white ring for the selection.
+const COLORS = {
+  background: '#10202b',
+  land: [52, 53, 55, 255] as [number, number, number, number],
+  seam: [16, 32, 43, 255] as [number, number, number, number],
+  estimated: [175, 185, 192, 230] as [number, number, number, number],
+  ringDark: [16, 32, 43, 255] as [number, number, number, number],
+  ringLight: [255, 255, 255, 255] as [number, number, number, number]
+};
+const rgb = (color: readonly number[]) => `rgb(${color.slice(0, 3).join(',')})`;
+const isEstimated = (record: import('./data/seaTemperatures').TemperatureRecord) =>
+  record.method === 'estimated' || record.forecastBasis === 'estimated-history';
+
+const svgPosition = (lon: number, lat: number): [number, number] => [
   ((lon + 180) / 360) * 1200,
   ((90 - lat) / 180) * 600
 ];
+
+function boundsForRoute(legs: Position[][]): maplibregl.LngLatBoundsLike {
+  const points = legs.flat().map(([lon, lat]) => [wrapLongitude(lon), lat]);
+  const lons = points.map((point) => point[0]);
+  const south = Math.max(-82, Math.min(...points.map((point) => point[1])));
+  const north = Math.min(82, Math.max(...points.map((point) => point[1])));
+  // A route across the 180° seam keeps the whole width in view.
+  const crosses = legs.some((leg) =>
+    leg.some((point, i) => i > 0 && Math.abs(wrapLongitude(point[0]) - wrapLongitude(leg[i - 1][0])) > 180)
+  );
+  return crosses
+    ? [
+        [-179.5, south],
+        [179.5, north]
+      ]
+    : [
+        [Math.min(...lons), south],
+        [Math.max(...lons), north]
+      ];
+}
+
+/** On screen, every step of a route should be at least this long. */
+const MIN_LEG_PX = 60;
+const MAX_ROUTE_ZOOM = 6;
+
+/** Straight-line length of the shortest leg, in Web Mercator units (world = 1). */
+function shortestLeg(legs: Position[][]): number {
+  return Math.min(
+    ...legs.map((leg) => {
+      const a = maplibregl.MercatorCoordinate.fromLngLat(leg[0] as [number, number]);
+      const b = maplibregl.MercatorCoordinate.fromLngLat(leg.at(-1) as [number, number]);
+      const dx = Math.abs(a.x - b.x);
+      return Math.hypot(Math.min(dx, 1 - dx), a.y - b.y);
+    })
+  );
+}
+
+/** Zoom at which a Mercator length spans the given pixels (512 px world at zoom 0). */
+const zoomForLength = (length: number, pixels: number) =>
+  length > 0 ? Math.log2(pixels / (length * 512)) : MAX_ROUTE_ZOOM;
 
 function geometryPath(geometry: SeaFeature['geometry']): string {
   const polygons =
@@ -85,8 +135,8 @@ export function SeaTemperatureMap({
   worldViewKey,
   values,
   forecastMode = false,
-  showCooling = true,
-  motionPaused = false
+  route = [],
+  showRoute = false
 }: {
   year: number;
   selectedAreaId: string | null;
@@ -94,8 +144,9 @@ export function SeaTemperatureMap({
   worldViewKey: number;
   values?: Map<string, import('./data/seaTemperatures').TemperatureRecord>;
   forecastMode?: boolean;
-  showCooling?: boolean;
-  motionPaused?: boolean;
+  /** The selected sea's route toward cooler water, start first. */
+  route?: RouteStop[];
+  showRoute?: boolean;
 }) {
   const [geometry, setGeometry] = useState<MapGeometry>();
   const [network, setNetwork] = useState<CoolingNetwork>();
@@ -108,6 +159,8 @@ export function SeaTemperatureMap({
   const map = useRef<maplibregl.Map | null>(null);
   const overlay = useRef<MapLibreOverlay | null>(null);
   const [ready, setReady] = useState(false);
+  // The live map, kept in state so the route overlay can project during render.
+  const [liveMap, setLiveMap] = useState<maplibregl.Map | null>(null);
   const [fallback, setFallback] = useState(false);
   const [hover, setHover] = useState<{
     x: number;
@@ -115,19 +168,23 @@ export function SeaTemperatureMap({
     id: string;
     name: string;
   } | null>(null);
-  const previousArea = useRef(selectedAreaId);
+  // The first view frames the selection and its route once the route is known.
+  const fitted = useRef<{
+    area: string | null;
+    withRoute: boolean;
+    legs: Position[][];
+  } | null>(null);
+  const [, setViewTick] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
   const records = values ?? recordsByYear.get(year)!;
-  const flows = useMemo(
+  const routeKey = route.map((stop) => stop.id).join('>');
+  const legs = useMemo(
     () =>
-      showCooling && (ready || fallback)
-        ? network
-          ? temperatureFlows(records, network)
-          : []
+      showRoute && network && routeKey.includes('>')
+        ? routeLegs(routeKey.split('>'), network)
         : [],
-    [records, showCooling, ready, fallback, network]
+    [showRoute, network, routeKey]
   );
-  const svgTrails = useRef(new Map<string, SVGPathElement>());
-  const clock = useRef({ year, seconds: 0 });
 
   const coast = useMemo(
     () =>
@@ -155,7 +212,7 @@ export function SeaTemperatureMap({
   }, [retry]);
 
   useEffect(() => {
-    if (!showCooling || (!ready && !fallback)) return;
+    if (!showRoute || (!ready && !fallback)) return;
     let active = true;
     loadTemperatureNetwork()
       .then((value) => {
@@ -170,7 +227,7 @@ export function SeaTemperatureMap({
     return () => {
       active = false;
     };
-  }, [showCooling, ready, fallback, retry]);
+  }, [showRoute, ready, fallback, retry]);
 
   useEffect(() => {
     if (!container.current || fallback || !geometry) return;
@@ -185,7 +242,7 @@ export function SeaTemperatureMap({
             {
               id: 'ocean',
               type: 'background',
-              paint: { 'background-color': '#173746' }
+              paint: { 'background-color': COLORS.background }
             }
           ]
         },
@@ -208,17 +265,37 @@ export function SeaTemperatureMap({
     );
     map.current = instance;
     overlay.current = deckOverlay;
-    const frame = requestAnimationFrame(() => setReady(true));
+    // Re-project the route overlay as the camera moves, at most once a frame.
+    let pending = 0;
+    const syncView = () => {
+      if (pending) return;
+      pending = requestAnimationFrame(() => {
+        pending = 0;
+        const box = instance.getContainer();
+        setSize({ width: box.clientWidth, height: box.clientHeight });
+        setViewTick((tick) => tick + 1);
+      });
+    };
+    instance.on('move', syncView);
+    instance.on('resize', syncView);
+    const frame = requestAnimationFrame(() => {
+      setLiveMap(instance);
+      setReady(true);
+      syncView();
+    });
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(pending);
       instance.remove();
+      setLiveMap(null);
       map.current = null;
       overlay.current = null;
     };
   }, [fallback, geometry]);
 
+  // The first view is the selection's; the world view comes on request.
   useEffect(() => {
-    if (!ready || !map.current) return;
+    if (!ready || !map.current || worldViewKey === 0) return;
     map.current.fitBounds(
       [
         [-179.5, -82],
@@ -228,20 +305,50 @@ export function SeaTemperatureMap({
     );
   }, [ready, worldViewKey]);
 
+  // Frame the selection, or its whole route when one is drawn. A route arriving
+  // late refits once; a new route for another year refits only if it leaves the view.
   useEffect(() => {
     if (!ready || !map.current) return;
-    if (previousArea.current === selectedAreaId) return;
-    previousArea.current = selectedAreaId;
+    // Wait for the route on first load, so the camera moves only once.
+    if (!fitted.current && showRoute && !network && !routeError) return;
+    const instance = map.current;
+    const withRoute = showRoute && legs.length > 0;
+    const last = fitted.current;
+    if (last && last.area === selectedAreaId) {
+      if (!withRoute || (last.withRoute && last.legs === legs)) return;
+      if (last.withRoute) {
+        const box = instance.getContainer();
+        const inView = legs.flat().every(([lon, lat]) => {
+          const { x, y } = instance.project([wrapLongitude(lon), lat]);
+          return x >= 0 && y >= 0 && x <= box.clientWidth && y <= box.clientHeight;
+        });
+        if (inView) {
+          fitted.current = { area: selectedAreaId, withRoute, legs };
+          return;
+        }
+      }
+    }
     const area = seaAreas.features.find(
       (item) => item.properties.id === selectedAreaId
     );
     if (!area) return;
-    map.current.fitBounds(boundsForArea(area), {
-      padding: 55,
-      maxZoom: 3.8,
-      duration: 550
+    fitted.current = { area: selectedAreaId, withRoute, legs };
+    if (!withRoute) {
+      instance.fitBounds(boundsForArea(area), { padding: 55, maxZoom: 3.8, duration: 550 });
+      return;
+    }
+    const camera = instance.cameraForBounds(boundsForRoute(legs), {
+      padding: 70,
+      maxZoom: 3.8
     });
-  }, [ready, selectedAreaId, seaAreas]);
+    if (!camera) return;
+    // Zoom in further if the shortest step would be too short to see its arrow.
+    const zoom = Math.min(
+      MAX_ROUTE_ZOOM,
+      Math.max(camera.zoom ?? 0, zoomForLength(shortestLeg(legs), MIN_LEG_PX))
+    );
+    instance.easeTo({ ...camera, zoom, duration: 550 });
+  }, [ready, selectedAreaId, seaAreas, showRoute, legs, network, routeError]);
 
   useEffect(() => {
     if (!ready && !fallback) return;
@@ -251,25 +358,20 @@ export function SeaTemperatureMap({
       filled: true,
       stroked: true,
       pickable: true,
-      getFillColor: (item) => {
-        const record = records.get(item.properties.id)!;
-        const [red, green, blue] = temperatureColor(record.celsius);
-        return [
-          red,
-          green,
-          blue,
-          record.method === 'estimated' ||
-          record.forecastBasis === 'estimated-history'
-            ? 120
-            : 195
-        ];
-      },
+      getFillColor: (item) =>
+        temperatureColor(records.get(item.properties.id)!.celsius),
       getLineColor: (item) =>
-        item.properties.id === selectedAreaId
-          ? [255, 255, 255, 245]
-          : [126, 220, 218, 90],
-      getLineWidth: (item) => (item.properties.id === selectedAreaId ? 2 : 0.5),
+        isEstimated(records.get(item.properties.id)!)
+          ? COLORS.estimated
+          : COLORS.seam,
+      getLineWidth: (item) =>
+        isEstimated(records.get(item.properties.id)!) ? 1.5 : 0.6,
       lineWidthUnits: 'pixels',
+      updateTriggers: {
+        getFillColor: [records],
+        getLineColor: [records],
+        getLineWidth: [records]
+      },
       onHover: (info) =>
         setHover(
           info.object
@@ -290,110 +392,36 @@ export function SeaTemperatureMap({
       data: land,
       filled: true,
       stroked: false,
-      getFillColor: [187, 204, 201, 255],
+      getFillColor: COLORS.land,
       parameters: { depthTest: false },
       pickable: true,
       onHover: () => setHover(null)
     });
-    if (clock.current.year !== year) clock.current = { year, seconds: 0 };
-    type Draw = CoolingFrame & { id: string };
-    const render = (seconds: number) => {
-      const trails: Draw[] = flows
-        .map((flow) => ({ ...coolingFlowFrame(flow, seconds), id: flow.id }))
-        .filter((frame) => frame.alpha > 0.01 && frame.path.length > 1);
-      if (ready)
-        overlay.current?.setProps({
-          layers: [
-            seaLayer,
-            new PathLayer<Draw>({
-              id: 'temperature-flow-glow',
-              data: trails,
-              getPath: (d) => d.path,
-              getColor: (d) =>
-                [
-                  ...FLOW_STYLE.glowColor.slice(0, 3),
-                  Math.round(d.alpha * FLOW_STYLE.glowColor[3])
-                ] as [number, number, number, number],
-              getWidth: FLOW_STYLE.glowWidth,
-              widthUnits: 'pixels',
-              wrapLongitude: true,
-              pickable: false
-            }),
-            new PathLayer<FlowSegment>({
-              id: 'temperature-flow-color',
-              data: trails.flatMap((t) => t.segments),
-              getPath: (d) => d.path,
-              getColor: (d) => d.color,
-              getWidth: FLOW_STYLE.width,
-              widthUnits: 'pixels',
-              wrapLongitude: true,
-              pickable: false
-            }),
-            landLayer
-          ]
-        });
-      if (fallback) {
-        const frames = new Map(trails.map((t) => [t.id, t]));
-        svgTrails.current.forEach((element) => {
-          const [id, part] = element.dataset.part!.split('|');
-          const current = frames.get(id);
-          const segment = Number(part);
-          element.setAttribute(
-            'd',
-            current
-              ? coolingSvgPath(
-                  segment < 0
-                    ? current.path
-                    : (current.segments[segment]?.path ?? [])
-                )
-              : ''
-          );
-          element.setAttribute('opacity', String(current?.alpha ?? 0));
-          if (segment >= 0 && current?.segments[segment])
-            element.setAttribute(
-              'stroke',
-              `rgb(${current.segments[segment].color.slice(0, 3).join(',')})`
-            );
-        });
-      }
-    };
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let frame = 0,
-      lastFrame = -Infinity,
-      epoch = 0;
-    const animate = (time: number) => {
-      if (time - lastFrame >= 30) {
-        lastFrame = time;
-        clock.current.seconds = (time - epoch) / 1000;
-        render(clock.current.seconds);
-      }
-      frame = requestAnimationFrame(animate);
-    };
-    const start = () => {
-      cancelAnimationFrame(frame);
-      render(clock.current.seconds);
-      if (motionPaused || preference.matches || !flows.length) return;
-      epoch = performance.now() - clock.current.seconds * 1000;
-      frame = requestAnimationFrame(animate);
-    };
-    preference.addEventListener('change', start);
-    start();
-    return () => {
-      cancelAnimationFrame(frame);
-      preference.removeEventListener('change', start);
-    };
-  }, [
-    ready,
-    fallback,
-    year,
-    records,
-    selectedAreaId,
-    onSelectArea,
-    flows,
-    motionPaused,
-    seaAreas,
-    land
-  ]);
+    const selectedFeatures = seaAreas.features.filter(
+      (item) => item.properties.id === selectedAreaId
+    );
+    const selectionLayers = [
+      ['selected-ring-dark', COLORS.ringDark, 5],
+      ['selected-ring-light', COLORS.ringLight, 2]
+    ].map(
+      ([id, color, width]) =>
+        new GeoJsonLayer({
+          id: id as string,
+          data: selectedFeatures,
+          filled: false,
+          stroked: true,
+          getLineColor: color as [number, number, number, number],
+          getLineWidth: width as number,
+          lineWidthUnits: 'pixels',
+          parameters: { depthTest: false },
+          pickable: false
+        })
+    );
+    if (ready)
+      overlay.current?.setProps({
+        layers: [seaLayer, landLayer, ...selectionLayers]
+      });
+  }, [ready, fallback, records, selectedAreaId, onSelectArea, seaAreas, land]);
 
   return (
     <div className="map-wrap">
@@ -413,11 +441,11 @@ export function SeaTemperatureMap({
           )}
         </div>
       )}
-      {routeError && showCooling && (
+      {routeError && showRoute && (
         <div className="map-load-note" role="alert">
-          Paths could not be loaded. The temperature map remains available.
+          The route could not be drawn. The temperature map remains available.
           <button type="button" onClick={() => setRetry((value) => value + 1)}>
-            Retry paths
+            Retry route
           </button>
         </div>
       )}
@@ -434,6 +462,26 @@ export function SeaTemperatureMap({
         role="img"
         aria-label={`${forecastMode ? 'Experimental temperature forecast' : 'Mean temperature'} · annual surface values for ${year}, by sea and ocean. Select a region to see its history.`}
       />
+      {ready && !fallback && legs.length > 0 && liveMap && size.width > 0 && (
+        <svg
+          className="route-layer"
+          width={size.width}
+          height={size.height}
+          viewBox={`0 0 ${size.width} ${size.height}`}
+        >
+          <RouteOverlay
+            key={routeKey}
+            legs={legs}
+            stops={route}
+            project={(point) => {
+              const { x, y } = liveMap.project(point);
+              return [x, y];
+            }}
+            width={size.width}
+            height={size.height}
+          />
+        </svg>
+      )}
       {fallback && (
         <div className="fallback-map">
           <svg
@@ -441,76 +489,62 @@ export function SeaTemperatureMap({
             role="img"
             aria-label={`Map of surface temperatures by region in ${year}`}
           >
-            <rect width="1200" height="600" fill="#173746" />
+            <rect width="1200" height="600" fill={COLORS.background} />
             {seaAreas.features
               .filter((item) => records.has(item.properties.id))
               .map((item) => (
                 <path
                   key={item.properties.id}
                   d={geometryPath(item.geometry)}
-                  fill={`rgb(${temperatureColor(records.get(item.properties.id)!.celsius).slice(0, 3).join(',')})`}
-                  fillOpacity={
-                    records.get(item.properties.id)!.method === 'estimated' ||
-                    records.get(item.properties.id)!.forecastBasis ===
-                      'estimated-history'
-                      ? '.55'
-                      : '.8'
-                  }
+                  fill={rgb(temperatureColor(records.get(item.properties.id)!.celsius))}
                   fillRule="evenodd"
-                  stroke={
-                    item.properties.id === selectedAreaId ? '#fff' : '#76cfc8'
+                  stroke={rgb(
+                    isEstimated(records.get(item.properties.id)!)
+                      ? COLORS.estimated
+                      : COLORS.seam
+                  )}
+                  strokeWidth={
+                    isEstimated(records.get(item.properties.id)!) ? 1.2 : 0.5
                   }
-                  strokeWidth={item.properties.id === selectedAreaId ? 2 : 0.4}
                   onClick={() => onSelectArea(item.properties.id)}
                 >
                   <title>{`${item.properties.name}: ${formatTemperature(records.get(item.properties.id)!)}`}</title>
                 </path>
               ))}
-            {flows.flatMap((flow) =>
-              [-1, 0, 1, 2].map((part) => (
-                <path
-                  key={`${flow.id}|${part}`}
-                  data-part={`${flow.id}|${part}`}
-                  ref={(element) => {
-                    const key = `${flow.id}|${part}`;
-                    if (element) svgTrails.current.set(key, element);
-                    else svgTrails.current.delete(key);
-                  }}
-                  fill="none"
-                  stroke={
-                    part < 0
-                      ? `rgb(${FLOW_STYLE.glowColor.slice(0, 3).join(',')})`
-                      : '#3cede0'
-                  }
-                  strokeOpacity={
-                    part < 0 ? FLOW_STYLE.glowColor[3] / 255 : 245 / 255
-                  }
-                  strokeWidth={
-                    part < 0 ? FLOW_STYLE.glowWidth : FLOW_STYLE.width
-                  }
-                  pointerEvents="none"
-                />
-              ))
+            <path d={coast} fill={rgb(COLORS.land)} fillRule="evenodd" />
+            {seaAreas.features
+              .filter((item) => item.properties.id === selectedAreaId)
+              .flatMap((item) =>
+                [
+                  [COLORS.ringDark, 4],
+                  [COLORS.ringLight, 1.6]
+                ].map(([color, width], index) => (
+                  <path
+                    key={`${item.properties.id}-ring-${index}`}
+                    d={geometryPath(item.geometry)}
+                    fill="none"
+                    stroke={rgb(color as number[])}
+                    strokeWidth={width as number}
+                    pointerEvents="none"
+                  />
+                ))
+              )}
+            {legs.length > 0 && (
+              <RouteOverlay
+                key={routeKey}
+                legs={legs}
+                stops={route}
+                project={([lon, lat]) => svgPosition(lon, lat)}
+                width={1200}
+                height={600}
+              />
             )}
-            <path d={coast} fill="#bbccc9" fillRule="evenodd" />
           </svg>
           <div className="fallback-note">
-            Simplified view without WebGL2 · click a region or select its name
-            in the list
+            Simplified view without WebGL2. Click a region or find it by name.
           </div>
         </div>
       )}
-      <div className="map-stamp">
-        <span className="pulse" />{' '}
-        {forecastMode ? 'STATISTICAL FORECAST' : 'NOAA + ESTIMATES'} · {year}
-      </div>
-      <div className="map-credit">
-        {forecastMode
-          ? 'Statistical forecast based on NOAA ERSSTv6 history'
-          : 'NOAA ERSSTv6 and neighboring-region estimates'}{' '}
-        · Marine boundaries: IHO / VLIZ (CC BY 4.0) · Caspian and coastline:
-        Natural Earth
-      </div>
       {hover && records.get(hover.id) && (
         <div
           className="map-tooltip"

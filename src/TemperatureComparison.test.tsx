@@ -11,7 +11,7 @@ describe('ocean comparison presentation', () => {
     expect(html).toContain('Caspian Sea');
     expect(html).toContain('3/5 regions');
     expect(html).toContain('stroke-dasharray="6 5"');
-    expect(html).toContain('FORECAST FROM 2026');
+    expect(html).toContain('Forecast from 2026');
     expect(html).toContain('Reconstructed NOAA history');
     expect(html).toContain('1982–2010');
     expect(html).toContain('Mean 2016–2025 minus mean 1982–1991');

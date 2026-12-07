@@ -19,7 +19,9 @@ import {
   type RegionKind
 } from './data/temperatureComparison';
 
-const colors = ['#82e6d8', '#ffadd0', '#f6c177', '#a7b7ff', '#6ec8ff'];
+// Fixed categorical order, validated for colour-vision deficiency on the
+// dark panel (#182731). Assigned per selection slot, never cycled.
+const colors = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b'];
 const firstYear = timelineYears[0];
 const lastYear = timelineYears.at(-1)!;
 const historicalEnd = availableYears.at(-1)!;
@@ -158,17 +160,16 @@ export function TemperatureComparison({
     <section className="comparison-section" aria-labelledby="comparison-title">
       <div className="comparison-heading">
         <div>
-          <div className="section-index">04 / COMPARE</div>
           <h2 id="comparison-title">
-            Every sea has <em>a story.</em>
+            Compare regions
           </h2>
           <p>
-            Compare temperatures and changes in one series · history 1982–2025
+            Compare temperatures and changes in one series: history 1982–2025
             and forecasts 2026–2030.
           </p>
         </div>
         <button type="button" className="world-view-button" onClick={download}>
-          Download comparison (CSV) ↓
+          Download comparison (CSV)
         </button>
       </div>
       <div className="comparison-picker">
@@ -414,8 +415,8 @@ export function TemperatureComparison({
                 y={top}
                 width={W - right - x(Math.max(start, historicalEnd + 0.5))}
                 height={plotHeight}
-                fill="#f6c177"
-                fillOpacity=".055"
+                fill="#e7ecf0"
+                fillOpacity=".04"
               />
             )}
             {Array.from(
@@ -428,7 +429,7 @@ export function TemperatureComparison({
                   x2={W - right}
                   y1={y(value)}
                   y2={y(value)}
-                  stroke="#284752"
+                  stroke="#343c42"
                 />
                 <text x={left - 12} y={y(value) + 4} textAnchor="end">
                   {value.toFixed(1)}
@@ -441,7 +442,7 @@ export function TemperatureComparison({
                 x2={W - right}
                 y1={y(0)}
                 y2={y(0)}
-                stroke="#94b9bd"
+                stroke="#afb9c0"
                 strokeDasharray="3 4"
               />
             )}
@@ -456,8 +457,7 @@ export function TemperatureComparison({
                 x2={x(historicalEnd + 0.5)}
                 y1={top}
                 y2={H - bottom}
-                stroke="#c4a575"
-                strokeDasharray="3 5"
+                stroke="#56646d"
               />
             )}
             {end > historicalEnd && (
@@ -467,7 +467,7 @@ export function TemperatureComparison({
                 textAnchor="end"
                 className="prediction-label"
               >
-                FORECAST FROM 2026
+                Forecast from 2026
               </text>
             )}
             {series.map((item) => (
@@ -500,7 +500,7 @@ export function TemperatureComparison({
               x2={x(inspectedYear)}
               y1={top}
               y2={H - bottom}
-              stroke="#b5d9d5"
+              stroke="#afb9c0"
               strokeOpacity=".65"
             />
             {series.map((item) => {
@@ -513,7 +513,7 @@ export function TemperatureComparison({
                   cy={y(value)}
                   r="4.5"
                   fill={item.color}
-                  stroke="#092330"
+                  stroke="#182731"
                   strokeWidth="2"
                 />
               );
@@ -549,7 +549,7 @@ export function TemperatureComparison({
         <div className="comparison-chart-card">
           <div className="comparison-chart-heading">
             <h3>Comparison in {year}</h3>
-            <span>{year > historicalEnd ? '↗ FORECAST' : 'HISTORY'}</span>
+            <span>{year > historicalEnd ? '↗ Forecast' : 'History'}</span>
           </div>
           <label className="comparison-year-label" htmlFor="comparison-year">
             Year shared with the map · {year}
@@ -599,7 +599,7 @@ export function TemperatureComparison({
         <div className="comparison-chart-card">
           <div className="comparison-chart-heading">
             <h3>Historical change</h3>
-            <span>10-YEAR MEANS</span>
+            <span>10-year means</span>
           </div>
           <p className="comparison-help">
             Mean 2016–2025 minus mean 1982–1991. Excludes forecasts; this is not

@@ -20,9 +20,10 @@ continuous **1982–2030** timeline, with an English interface.
 - **Export:** download the complete timeline or a chosen comparison as CSV,
   retaining historical sources, donor regions and forecast traceability.
 
-Animated paths connect touching cooler regions using the selected year's values.
-They are illustrative visual traces, not measured ocean currents; they can be
-paused or hidden.
+**Where marine life would move** draws a route from the selected sea, each step
+to its coolest neighboring sea in the selected year, until no neighbor is
+cooler. It is on by default and can be switched off. It is illustrative, not
+measured ocean currents.
 
 ### Temperature map
 
@@ -93,7 +94,7 @@ nominal interval coverage is not guaranteed.
 
 [Sources, preparation and geographic limitations](docs/temperature-data.md) ·
 [Comparison definitions](docs/temperature-comparison.md) ·
-[Animated path rules](docs/temperature-cooling-paths.md)
+[Route rules](docs/temperature-cooling-route.md)
 
 ## Run and reproduce
 
